@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse, os, json, hashlib, math
+from io import BytesIO
 from datetime import datetime, timezone
 from PIL import Image, ImageChops, ImageEnhance
 import exifread
@@ -64,11 +65,14 @@ def offline_geolocation(lat, lon):
 # ------------------ FORENSICS ------------------
 
 def generate_ela(image_path, out_path):
-    original = Image.open(image_path).convert("RGB")
-    tmp = "/tmp/ela_tmp.jpg"
-    original.save(tmp, "JPEG", quality=90)
-    diff = ImageChops.difference(original, Image.open(tmp))
-    ImageEnhance.Brightness(diff).enhance(20).save(out_path)
+    with Image.open(image_path) as source, BytesIO() as buffer:
+        original = source.convert("RGB")
+        original.save(buffer, "JPEG", quality=90)
+        buffer.seek(0)
+        with Image.open(buffer) as recompressed:
+            diff = ImageChops.difference(original, recompressed.convert("RGB"))
+            with open(out_path, "xb") as output:
+                ImageEnhance.Brightness(diff).enhance(20).save(output, format="JPEG")
 
 def prnu_analysis(image_path):
     try:
@@ -82,32 +86,32 @@ def prnu_analysis(image_path):
 
     var = np.var(cv2.Laplacian(img, cv2.CV_64F))
     return {
-        "Noise_Variance": round(float(var), 4),
-        "Confidence": "Medium" if var > 15 else "Low"
+        "Laplacian_Variance": round(float(var), 4),
+        "Interpretation": "Image detail/blur heuristic; not a validated PRNU estimate"
     }
 
 # ------------------ ADVANCED ANALYSIS ------------------
 
 def image_properties(image_path):
-    img = Image.open(image_path)
-    w, h = img.size
-    return {
-        "Format": img.format,
-        "Width": w,
-        "Height": h,
-        "Megapixels": round((w * h) / 1_000_000, 3),
-        "Color_Mode": img.mode
-    }
+    with Image.open(image_path) as img:
+        w, h = img.size
+        return {
+            "Format": img.format,
+            "Width": w,
+            "Height": h,
+            "Megapixels": round((w * h) / 1_000_000, 3),
+            "Color_Mode": img.mode
+        }
 
 def compression_analysis(tags, props):
     indicators = []
     if props["Megapixels"] < 1:
         indicators.append("Low megapixel count")
-    if "JPEGQuantizationTables" not in tags:
-        indicators.append("Missing JPEG quantization metadata")
+    if props["Format"] != "JPEG":
+        indicators.append("Input is not JPEG; recompression inference is not applicable")
 
     return {
-        "JPEG_Recompression_Likely": len(indicators) >= 2,
+        "JPEG_Recompression_Likely": None,
         "Indicators": indicators
     }
 
@@ -121,36 +125,29 @@ def metadata_wipe_analysis(tags):
     if "GPS GPSLatitude" not in tags:
         indicators.append("GPS metadata missing")
 
-    likelihood = "High" if len(indicators) >= 2 else "Medium" if indicators else "Low"
-
     return {
-        "Likelihood": likelihood,
+        "Likelihood": "Undetermined",
         "Indicators": indicators,
-        "Conclusion": "Likely metadata removed by application or platform"
-        if likelihood != "Low" else "Metadata appears intact"
+        "Conclusion": "Metadata fields absent; cause unknown"
+        if indicators else "Checked fields present; authenticity not established"
     }
 
 def social_media_detection(image_path, tags):
     indicators = []
     fname = os.path.basename(image_path).lower()
 
-    if "wa" in fname:
-        indicators.append("Filename pattern indicates WhatsApp")
+    if fname.startswith("img-") and "-wa" in fname:
+        indicators.append("Filename resembles a messaging-app pattern (unverified)")
     if "Image Make" not in tags and "GPS GPSLatitude" not in tags:
-        indicators.append("EXIF metadata stripped")
+        indicators.append("Camera make and GPS latitude absent")
 
-    try:
-        img = Image.open(image_path)
+    with Image.open(image_path) as img:
         if img.size[0] * img.size[1] < 1_000_000:
-            indicators.append("Image resolution reduced")
-    except:
-        pass
-
-    confidence = "High" if len(indicators) >= 2 else "Medium" if indicators else "Low"
+            indicators.append("Image resolution below one megapixel")
 
     return {
-        "Suspected_Source": "WhatsApp / Messaging App" if indicators else "Unknown",
-        "Confidence": confidence,
+        "Suspected_Source": "Unknown",
+        "Confidence": "Unverified",
         "Indicators": indicators
     }
 
@@ -185,7 +182,7 @@ def analyze(image_path):
         tags = exifread.process_file(f)
 
     # GPS
-    if "GPS GPSLatitude" in tags:
+    if all(key in tags for key in ("GPS GPSLatitude", "GPS GPSLatitudeRef", "GPS GPSLongitude", "GPS GPSLongitudeRef")):
         lat = dms_to_decimal(tags["GPS GPSLatitude"].values, tags["GPS GPSLatitudeRef"].values)
         lon = dms_to_decimal(tags["GPS GPSLongitude"].values, tags["GPS GPSLongitudeRef"].values)
         result["GPS_Data"] = {"Latitude": lat, "Longitude": lon}
@@ -209,17 +206,18 @@ def analyze(image_path):
 
     # Human-readable summary
     result["Investigator_Summary"] = {
-        "Authenticity": "Image content intact, metadata altered",
+        "Authenticity": "Undetermined",
         "Likely_Distribution_Channel": result["Distribution_Source_Analysis"]["Suspected_Source"],
-        "Location_Recoverable": False,
-        "Evidentiary_Value": "Moderate"
+        "Location_Recoverable": bool(result["GPS_Data"]),
+        "Location_Note": "Coordinates are reported only from present metadata; location is not independently verified",
+        "Evidentiary_Value": "Not assessed"
     }
 
     result["Confidence_Statement"] = {
-        "Overall_Confidence": "High",
+        "Overall_Confidence": "Not established",
         "Limitations": [
-            "Metadata stripped prior to analysis",
-            "Image redistributed via messaging platform"
+            "Missing metadata does not establish removal or distribution source",
+            "ELA and image detail indicators cannot establish authenticity"
         ]
     }
 
@@ -234,17 +232,20 @@ def main():
     args = parser.parse_args()
 
     if not os.path.isfile(args.image):
-        console.print("[red]Image not found[/red]")
-        return
+        parser.error("Image not found")
 
     console.print(Panel("[bold cyan]IMGForensicX – OFFLINE FORENSIC ANALYSIS[/bold cyan]"))
-    report = analyze(args.image)
-    data = json.dumps(report, indent=4)
-    console.print(Syntax(data, "json", theme="monokai"))
-
-    if args.output:
-        with open(args.output, "w") as f:
-            f.write(data)
+    if args.output and os.path.exists(args.output):
+        parser.error("Output already exists; choose a new report path")
+    try:
+        report = analyze(args.image)
+        data = json.dumps(report, indent=4)
+        console.print(Syntax(data, "json", theme="monokai"))
+        if args.output:
+            with open(args.output, "x", encoding="utf-8") as f:
+                f.write(data)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        parser.exit(1, f"Analysis incomplete: {type(exc).__name__}\n")
 
 if __name__ == "__main__":
     main()

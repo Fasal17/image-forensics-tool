@@ -1,12 +1,16 @@
-## 🎯 Purpose & Scope
+# IMGForensicX — Offline Image Triage
+
+Experimental image analysis utility for authorized evidence review.
+
+## Purpose & Scope
 
 IMGForensicX is designed to help investigators answer questions such as:
 
-- Has image metadata been stripped or altered?
-- Was the image likely shared via WhatsApp or a messaging platform?
+- Which metadata fields are present or absent?
+- Are there filename or image properties worth documenting?
 - Can GPS/location information be recovered?
-- Has the image been recompressed or resized?
-- Is there evidence of image manipulation or tampering?
+- What are the image format and dimensions?
+- What does a recompression visualization show?
 - What are the limitations of the available evidence?
 
 ⚠️ The tool **does NOT attempt impossible recovery**, such as extracting GPS data
@@ -17,31 +21,30 @@ from images where metadata has already been removed.
 ## 🔍 Key Features
 
 - 🔐 **Cryptographic Hashing**
-  - MD5, SHA1, SHA256 for evidence integrity and chain-of-custody
+  - MD5, SHA1, SHA256 for recording file digests (not a complete chain of custody)
 
 - 📍 **GPS & Offline Geolocation**
   - Extracts GPS EXIF data if present
   - Performs approximate offline geolocation (no internet required)
 
-- 🧹 **Metadata Wipe Detection**
+- 🧹 **Metadata Presence Review**
   - Identifies missing camera, timestamp, and GPS metadata
-  - Flags likely anti-forensics or platform stripping
+  - Reports missing metadata without establishing why it is absent
 
-- 📱 **Messaging Platform Detection**
-  - Detects WhatsApp / messaging-app redistribution
+- 📱 **Distribution Indicators**
+  - Reports possible redistribution indicators; cannot establish platform provenance
   - Uses filename patterns, EXIF absence, resolution reduction, and recompression indicators
 
-- 🧬 **PRNU Heuristic Analysis**
-  - Estimates camera sensor noise patterns
+- 🧬 **Optional Image Detail Heuristic**
+  - Reports Laplacian variance as a detail/blur heuristic; not a validated sensor-noise estimate
   - Heuristic only (not device identification)
 
 - 🖼️ **ELA (Error Level Analysis)**
   - Generates ELA heatmap images for tampering review
-  - Used as supporting forensic evidence
+  - For visual review only; not proof of manipulation
 
 - 📦 **Compression & Re-encoding Analysis**
-  - Detects JPEG recompression and resizing
-  - Identifies messaging-app compression behavior
+  - Reports potential compression and sizing indicators; does not establish recompression
 
 - 📊 **Investigator-Friendly Output**
   - Structured JSON report
@@ -57,12 +60,12 @@ from images where metadata has already been removed.
 
 ## ⚠️ Important Forensic Notes
 
-- **Exact location cannot be recovered** if GPS metadata is stripped (e.g., WhatsApp images)
-- **PRNU analysis is heuristic**, not camera fingerprint identification
+- **EXIF GPS coordinates cannot be extracted** if GPS metadata is stripped (e.g., WhatsApp images)
+- **Laplacian variance is a detail/blur heuristic**, not PRNU or camera fingerprint identification
 - **ELA is not standalone proof** and must be interpreted alongside other indicators
-- Conclusions are **probabilistic**, not absolute
+- No validated confidence probabilities or authenticity conclusions are produced
 
-This design ensures the tool remains **court-defensible and ethically sound**.
+This is an experimental triage utility, not a validated forensic method or a claim of court admissibility.
 
 ---
 
@@ -74,15 +77,15 @@ To avoid breaking system Python, **use a virtual environment**.
 ### 1️⃣ Install virtual environment support (one-time)
 ```bash
 sudo apt install -y python3-venv
-````
+```
 
 ---
 
 ### 2️⃣ Clone the repository
 
 ```bash
-git clone https://github.com/Fasal17/imgforensicx.git
-cd imgforensicx
+git clone https://github.com/Fasal17/image-forensics-tool.git
+cd image-forensics-tool
 ```
 
 ---
@@ -131,10 +134,10 @@ This will generate:
 ```json
 {
   "Investigator_Summary": {
-    "Authenticity": "Image content intact, metadata altered",
-    "Likely_Distribution_Channel": "WhatsApp / Messaging App",
+    "Authenticity": "Undetermined",
+    "Likely_Distribution_Channel": "Unknown",
     "Location_Recoverable": false,
-    "Evidentiary_Value": "Moderate"
+    "Evidentiary_Value": "Not assessed"
   }
 }
 ```
@@ -151,11 +154,11 @@ This will generate:
 
 ---
 
-## 🧪 Tested Environment
+## Supported development environment (documented target)
 
 * Kali Linux Rolling
 * Python 3.11+
-* Air-gapped VM (VirtualBox)
+* No external network calls during analysis
 
 ---
 
@@ -177,3 +180,11 @@ MIT License
 
 **Fasal**
 GitHub: [https://github.com/Fasal17](https://github.com/Fasal17)
+
+## Offline regression tests
+
+Run `python -m unittest discover -s tests`. No real evidence files are required. For GPS city lookup, provide your own documented offline city dataset at `/opt/imgforensicx/offline_geo.json`; it is not bundled. OpenCV is optional. Existing report and ELA files are never overwritten; choose a fresh location for each analysis. Make a working copy of evidence and keep derived reports separate from originals.
+
+## Continuous verification
+
+The included GitHub Actions workflow runs offline checks on pushes and pull requests. It does not test external targets or perform real password recovery.

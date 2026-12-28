@@ -11,3 +11,10 @@ geo/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Keep dependency metadata; exclude local artifacts
+!requirements.txt
+.venv/
+venv/
+*_ELA.jpg
+report.json
